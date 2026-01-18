@@ -1,36 +1,48 @@
 pipeline {
     agent any
 
-    tools {
-        jdk 'Java11'
-        maven 'Maven'
+    environment {
+        DOCKER_IMAGE = "<docker-username>/java-ci-app:1.0"
     }
 
     stages {
-        stage('Build') {
+
+        stage('Build & Test') {
             steps {
-                sh 'mvn clean compile'
+                sh 'mvn clean test package'
             }
         }
 
-        stage('Test') {
+        stage('Build Docker Image') {
             steps {
-                sh 'mvn test'
+                sh 'docker build -t $DOCKER_IMAGE .'
             }
-            post {
-                always {
-                    junit 'target/surefire-reports/*.xml'
+        }
+
+        stage('Push Docker Image') {
+            steps {
+                withCredentials([usernamePassword(
+                    credentialsId: 'docker-hub-creds',
+                    usernameVariable: 'DOCKER_USER',
+                    passwordVariable: 'DOCKER_PASS'
+                )]) {
+                    sh '''
+                    echo $DOCKER_PASS | docker login -u $DOCKER_USER --password-stdin
+                    docker push $DOCKER_IMAGE
+                    '''
                 }
             }
         }
-    }
 
-    post {
-        success {
-            echo 'Build and tests passed successfully!'
-        }
-        failure {
-            echo 'Build or tests failed!'
+        stage('Deploy to Kubernetes') {
+            steps {
+                withCredentials([file(credentialsId: 'kubeconfig', variable: 'KUBECONFIG')]) {
+                    sh '''
+                    kubectl apply -f deployment.yaml
+                    kubectl apply -f service.yaml
+                    '''
+                }
+            }
         }
     }
 }
